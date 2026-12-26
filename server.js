@@ -1,72 +1,35 @@
-const express = require('express');
-const bodyParser = require('body-parser');
-const mongoose = require('mongoose');
+require('dotenv').config()
+const mongoose = require('mongoose')
+const app = require('./app')
 
-const app = express();
-app.use(bodyParser.json());
+async function start() {
+  if (!process.env.MONGODB_URL) {
+    throw new Error('MONGODB_URL is required. Copy .env.example to .env and configure your database.')
+  }
 
-// Connect to MongoDB
-mongoose.connect('mongodb+srv://afrin:961215106001@cluster0.hbkqtqv.mongodb.net/product', { useNewUrlParser: true, useUnifiedTopology: true });
+  await mongoose.connect(process.env.MONGODB_URL, { serverSelectionTimeoutMS: 10000 })
+  console.log('Connected to MongoDB')
 
-// Create a Product schema
-const productSchema = new mongoose.Schema({
-    name: String,
-    price: Number,
-    productName: String,
-    quantity: Number,
-});
+  const port = Number(process.env.PORT) || 8000
+  const server = app.listen(port, () => console.log(`tuk tails API listening on port ${port}`))
 
-const Product = mongoose.model('products', productSchema);
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      server.close(async () => {
+        await mongoose.disconnect()
+        process.exit(0)
+      })
+    })
+  }
 
-// Create a route to add a product
-app.post('/post', async (req, res) => {
-    const { name, price } = req.body;
-    const product = new Product({ name, price });
-    await product.save();
-    res.json(product);
-});
+  return server
+}
 
-// Create a route to get all products
-app.get('/get', async (req, res) => {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 10;
-    const search = req.query.search || '';
-    const sortField = req.query.sortField || 'name';
-    const sortOrder = req.query.sortOrder || 'asc';
+if (require.main === module) {
+  start().catch((error) => {
+    console.error('Could not start the API:', error.message)
+    process.exitCode = 1
+  })
+}
 
-    const query = {
-        name: { $regex: search, $options: 'i' },
-    };
-    const total = await Product.countDocuments(query);
-    const totalPages = Math.ceil(total / limit);
-    const offset = limit * (page - 1);
-
-    const products = await Product.find(query)
-        .sort({ [sortField]: sortOrder === 'asc' ? 1 : -1 })
-        .skip(offset)
-        .limit(limit);
-    res.json({
-        page,
-        totalPages,
-        total,
-        products,
-    });
-   
-});
-
-// Route to process the form submission
-app.post('/form', async (req, res) => {
-    const { name, email } = req.body;
-    const form = new Form({ name, email });
-    await form.save();
-    res.send('Form submitted successfully!');
-});
-// Route to render the form
-app.get('/form', (req, res) => {
-    res.render('form');
-});
-
-const PORT = 3001;
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+module.exports = { start }

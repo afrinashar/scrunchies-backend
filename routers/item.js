@@ -1,4 +1,5 @@
 const express = require('express')
+const mongoose = require('mongoose')
 const Item = require('../models/Item')
 const requireAdmin = require('../middleware/admin')
 const upload =require('../middleware/upload')
@@ -27,26 +28,29 @@ function validateProduct({ name, description, category, subcategory, price, isFe
     return null
 }
 
-//fetch all items
-router.get('/items', async(req, res) => {
+const publicProductFields = 'name description category subcategory price photo videoUrl isFeatured isUpcoming'
+
+router.get('/items', async (req, res) => {
     try {
-        const items = await Item.find({})
-        res.status(200).send(items)
+        const items = await Item.find({}).select(publicProductFields).lean()
+        return res.status(200).send(items)
     } catch (error) {
-        res.status(400).send(error)
+        console.error('Product list query failed:', error.message)
+        return res.status(500).send({ message: 'Could not load products.' })
     }
 })
 
-//fetch an item
-router.get('/items/:id', async(req, res) => {
-    try{
-        const item = await Item.findOne({_id: req.params.id})
-        if(!item) {
-            return res.status(404).send({error: "Item not found"})
-        }
-        res.status(200).send(item) 
+router.get('/items/:id', async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).send({ message: 'Product id is invalid.' })
+    }
+    try {
+        const item = await Item.findById(req.params.id).select(publicProductFields).lean()
+        if (!item) return res.status(404).send({ message: 'Item not found.' })
+        return res.status(200).send(item)
     } catch (error) {
-        res.status(400).send(error)
+        console.error('Product query failed:', error.message)
+        return res.status(500).send({ message: 'Could not load this product.' })
     }
 })
 
@@ -77,6 +81,9 @@ router.post('/items', requireAdmin, upload, async(req, res) => {
         await newItem.save()
         res.status(201).send(newItem)
     } catch (error) {
+        if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError) {
+            return res.status(400).send({ message: 'Please check the product details.' })
+        }
         console.error('Product creation failed:', error.message)
         res.status(500).send({message: 'Could not save product.'})
     }
@@ -84,6 +91,7 @@ router.post('/items', requireAdmin, upload, async(req, res) => {
 //create an item
 router.post('/upload', requireAdmin, upload, async(req, res) => {
     try {
+        if (!req.file) return res.status(400).send({ message: 'Choose an image to upload.' })
         const newItem = new Item( 
        { photo: req.file.filename}
            
@@ -99,6 +107,9 @@ router.post('/upload', requireAdmin, upload, async(req, res) => {
 //update an item
 
 router.patch('/items/:id', requireAdmin, upload, async(req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).send({ message: 'Product id is invalid.' })
+    }
     const updates = Object.keys(req.body || {})
     const allowedUpdates = ['name', 'description', 'category', 'subcategory', 'price', 'isFeatured', 'isUpcoming', 'videoUrl']
 
@@ -136,12 +147,19 @@ router.patch('/items/:id', requireAdmin, upload, async(req, res) => {
         await item.save()
         res.send(item)
     } catch (error) {
-        res.status(400).send(error)
+        if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError) {
+            return res.status(400).send({ message: 'Please check the product details.' })
+        }
+        console.error('Product update failed:', error.message)
+        res.status(500).send({ message: 'Could not update product.' })
     }
 })
 
 //delete item
 router.delete('/items/:id', requireAdmin, async(req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).send({ message: 'Product id is invalid.' })
+    }
     try {
         const deletedItem = await Item.findOneAndDelete( {_id: req.params.id} )
         if(!deletedItem) {
@@ -149,7 +167,8 @@ router.delete('/items/:id', requireAdmin, async(req, res) => {
         }
         res.send(deletedItem)
     } catch (error) {
-        res.status(400).send(error)
+        console.error('Product deletion failed:', error.message)
+        res.status(500).send({ message: 'Could not delete product.' })
     }
 })
 

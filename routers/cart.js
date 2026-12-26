@@ -1,114 +1,87 @@
-const express = require("express");
-const Cart = require("../models/Cart");
-const Item = require("../models/Item");
-const Auth = require("../middleware/auth");
+const express = require('express')
+const mongoose = require('mongoose')
+const Cart = require('../models/Cart')
+const Item = require('../models/Item')
+const Auth = require('../middleware/auth')
 
-const router = new express.Router();
+const router = express.Router()
+const maxQuantity = 10
+const maxCartItems = 12
 
-//get cart items
+function calculateBill(items) {
+  return items.reduce((total, item) => total + item.quantity * item.price, 0)
+}
 
-router.get("/cart",Auth,  async (req, res) => {
- const owner = req.user._id;
-
+router.get('/cart', Auth, async (req, res) => {
   try {
-    const cart = await Cart.findOne({ owner });
-    if (cart && cart.items.length > 0) {
-      res.status(200).send(cart);
-    } else {
-      res.send(null);
-    }
+    const cart = await Cart.findOne({ owner: req.user._id })
+    return res.status(200).send(cart && cart.items.length ? cart : null)
   } catch (error) {
-    res.status(500).send();
+    console.error('Cart query failed:', error.message)
+    return res.status(500).send({ message: 'Could not load the cart.' })
   }
-});
+})
 
-//add cart
-router.post("/cart", Auth, async (req, res) => {
-  const owner = req.user._id;
-  const { itemId, quantity } = req.body;
+router.post('/cart', Auth, async (req, res) => {
+  const { itemId, quantity } = req.body || {}
+  if (!mongoose.isValidObjectId(itemId) || !Number.isInteger(quantity) || quantity < 1 || quantity > maxQuantity) {
+    return res.status(400).send({ message: 'Choose a valid product and a quantity between 1 and 10.' })
+  }
 
   try {
-    const cart = await Cart.findOne({ owner });
-    const item = await Item.findOne({ _id: itemId });
+    const product = await Item.findById(itemId).select('name price')
+    if (!product) return res.status(404).send({ message: 'Product not found.' })
 
-    if (!item) {
-      res.status(404).send({ message: "item not found" });
-      return;
+    let cart = await Cart.findOne({ owner: req.user._id })
+    if (!cart) {
+      cart = new Cart({ owner: req.user._id, items: [], bill: 0 })
     }
-    const price = item.price;
-    const name = item.name;
-    //If cart already exists for user,
-    if (cart) {
-      const itemIndex = cart.items.findIndex((item) => item.itemId == itemId);
-      //check if product exists or not
 
-      if (itemIndex > -1) {
-        let product = cart.items[itemIndex];
-        product.quantity += quantity;
-
-        cart.bill = cart.items.reduce((acc, curr) => {
-            return acc + curr.quantity * curr.price;
-        },0)
-        
-        cart.items[itemIndex] = product;
-        await cart.save();
-        res.status(200).send(cart);
-      } else {
-        cart.items.push({ itemId, name, quantity, price });
-        cart.bill = cart.items.reduce((acc, curr) => {
-            return acc + curr.quantity * curr.price;
-        },0)
-
-        await cart.save();
-        res.status(200).send(cart);
+    const existing = cart.items.find((entry) => String(entry.itemId) === String(product._id))
+    if (existing) {
+      if (existing.quantity + quantity > maxQuantity) {
+        return res.status(400).send({ message: 'A product cannot exceed 10 per order.' })
       }
+      existing.quantity += quantity
+      existing.name = product.name
+      existing.price = product.price
     } else {
-      //no cart exists, create one
-      const newCart = await Cart.create({
-        owner,
-        items: [{ itemId, name, quantity, price }],
-        bill: quantity * price,
-      });
-      return res.status(201).send(newCart);
+      if (cart.items.length >= maxCartItems) {
+        return res.status(400).send({ message: 'A cart can contain up to 12 different products.' })
+      }
+      cart.items.push({ itemId: product._id, name: product.name, quantity, price: product.price })
     }
+
+    cart.bill = calculateBill(cart.items)
+    await cart.save()
+    return res.status(200).send(cart)
   } catch (error) {
-    console.log(error);
-    res.status(500).send("something went wrong");
+    console.error('Cart update failed:', error.message)
+    return res.status(500).send({ message: 'Could not update the cart.' })
   }
-});
+})
 
-//delete item in cart
+router.delete('/cart', Auth, async (req, res) => {
+  const { itemId } = req.query
+  if (!mongoose.isValidObjectId(itemId)) {
+    return res.status(400).send({ message: 'Choose a valid product to remove.' })
+  }
 
-router.delete("/cart/", Auth, async (req, res) => {
-  const owner = req.user._id;
- const itemId = req.query.itemId;
   try {
-    let cart = await Cart.findOne({ owner });
+    const cart = await Cart.findOne({ owner: req.user._id })
+    if (!cart) return res.status(404).send({ message: 'Cart not found.' })
 
-    const itemIndex = cart.items.findIndex((item) => item.itemId == itemId);
-    
-    if (itemIndex > -1) {
-      let item = cart.items[itemIndex];
-      cart.bill -= item.quantity * item.price;
-      if(cart.bill < 0) {
-          cart.bill = 0
-      } 
-      cart.items.splice(itemIndex, 1);
-      cart.bill = cart.items.reduce((acc, curr) => {
-        return acc + curr.quantity * curr.price;
-    },0)
-      cart = await cart.save();
+    const index = cart.items.findIndex((item) => String(item.itemId) === String(itemId))
+    if (index === -1) return res.status(404).send({ message: 'Product not found in the cart.' })
 
-      res.status(200).send(cart);
-    } else {
-    res.status(404).send("item not found");
-    }
+    cart.items.splice(index, 1)
+    cart.bill = calculateBill(cart.items)
+    await cart.save()
+    return res.status(200).send(cart.items.length ? cart : null)
   } catch (error) {
-    console.log(error);
-    res.status(400).send();
+    console.error('Cart item removal failed:', error.message)
+    return res.status(500).send({ message: 'Could not remove the product from the cart.' })
   }
-});
+})
 
-
-
-module.exports = router;
+module.exports = router

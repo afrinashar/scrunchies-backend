@@ -25,10 +25,11 @@ const userSchema = new mongoose.Schema({
         type: String,
         required: true,
         minLength: 7,
+        maxLength: 128,
         trim: true,
         validate(value) {
             if( value.toLowerCase().includes('password')) {
-                throw new Error('password must contain password')
+                throw new Error('Password must not contain the word "password".')
             }
         }
     },
@@ -53,14 +54,13 @@ userSchema.methods.generateAuthToken = async function () {
 
 //login in users
 userSchema.statics.findByCredentials = async (email, password) => {
-    const user = await User.findOne({ email })
+    const user = await User.findOne({ email: email.trim().toLowerCase() })
     if (!user) {
         throw new Error('Unable to log in')
     }
     const isMatch = await bcrypt.compare(password, user.password)
-    console.log(isMatch)
     if(!isMatch) {
-        throw new Error('Unable to login')
+        throw new Error('Unable to log in')
     }
 
     return user
